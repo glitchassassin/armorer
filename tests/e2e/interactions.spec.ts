@@ -129,6 +129,86 @@ test('restores published search matching and clamps invalid pagination', async (
   await expect(page.getByRole('button', { name: 'Next page' }).first()).toBeDisabled();
 });
 
+test('backspacing across search debounce ticks does not restore deleted characters', async ({ page }) => {
+  await page.goto('/john/3/#16');
+  await expect(page.locator('.verse-focused')).toHaveCount(1);
+
+  const search = page.getByRole('searchbox');
+  await search.fill('beginning');
+  await expect(page).toHaveURL(/\/john\/3\/\?q=beginning#16$/);
+
+  let expected = 'beginning';
+  while (expected.length > 0) {
+    await search.press('Backspace');
+    expected = expected.slice(0, -1);
+    await expect(search).toHaveValue(expected);
+    // Pause near the 120ms debounce tick on alternating steps so deferred effects would have raced
+    if (expected.length % 2 === 0 && expected.length > 0) {
+      await page.waitForTimeout(125);
+      await expect(search).toHaveValue(expected);
+    }
+  }
+
+  await expect(page).toHaveURL(/\/john\/3\/#16$/);
+  await page.waitForTimeout(200);
+  await expect(search).toHaveValue('');
+  await expect(page.locator('[data-chapter-path="/john/3/"] [data-verse="16"]')).toHaveClass(/verse-focused/);
+});
+
+test('clearing search after pagination returns cleanly without restoring the query', async ({ page }) => {
+  test.slow();
+  await page.goto('/john/3/#16');
+  await expect(page.locator('.verse-focused')).toHaveCount(1);
+
+  const search = page.getByRole('searchbox');
+  await search.fill('beginning');
+  await expect(page.getByRole('link', { name: 'Genesis 1:1', exact: true })).toBeVisible({ timeout: 120_000 });
+
+  await page.getByRole('button', { name: 'Next page' }).first().click();
+  await expect(page).toHaveURL(/\/john\/3\/\?q=beginning&p=2#16$/);
+
+  // Backspace across a 120ms debounce tick, then clear completely
+  await search.focus();
+  await search.press('Backspace');
+  await expect(page).toHaveURL(/\/john\/3\/\?q=beginnin#16$/);
+  await search.fill('');
+  await expect(page).toHaveURL(/\/john\/3\/#16$/);
+  await page.waitForTimeout(200);
+  await expect(search).toHaveValue('');
+  await expect(page.locator('#search-results')).toHaveCount(0);
+  await expect(page.locator('[data-chapter-path="/john/3/"] [data-verse="16"]')).toHaveClass(/verse-focused/);
+
+  // Re-open search, paginate to page 2, and clear immediately with Escape
+  await search.fill('beginning');
+  await expect(page.getByRole('button', { name: 'Next page' }).first()).toBeEnabled({ timeout: 120_000 });
+  await page.getByRole('button', { name: 'Next page' }).first().click();
+  await expect(page).toHaveURL(/\/john\/3\/\?q=beginning&p=2#16$/);
+
+  await search.focus();
+  await search.press('Escape');
+  await expect(page).toHaveURL(/\/john\/3\/#16$/);
+  await page.waitForTimeout(200);
+  await expect(search).toHaveValue('');
+  await expect(page.locator('#search-results')).toHaveCount(0);
+});
+
+test('cancels pending search updates when navigating away within the debounce window', async ({ page }) => {
+  test.slow();
+  await page.goto('/john/3/?q=beginning');
+  const firstResult = page.getByRole('link', { name: 'Genesis 1:1', exact: true });
+  await expect(firstResult).toBeVisible({ timeout: 120_000 });
+
+  const search = page.getByRole('searchbox');
+  await search.focus();
+  await search.press('Backspace');
+  await firstResult.click();
+
+  await expect(page).toHaveURL(/\/genesis\/1\/#1$/);
+  await page.waitForTimeout(250);
+  await expect(page).toHaveURL(/\/genesis\/1\/#1$/);
+  await expect(search).toHaveValue('');
+});
+
 test('keeps chapters in a native cross-chapter selection mounted until selection clears', async ({ page }) => {
   await page.goto('/john/3/');
   await expect(page.locator('[data-chapter-path="/john/4/"]')).toBeAttached();

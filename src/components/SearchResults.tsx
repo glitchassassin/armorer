@@ -56,9 +56,11 @@ export function SearchResults() {
   function setPage(next: number, replace = false) {
     const bounded = totalPages > 0 ? Math.min(totalPages, Math.max(1, next)) : 1;
     const url = new URL(window.location.href);
+    const currentUrl = `${url.pathname}${url.search}${url.hash}`;
     if (bounded <= 1) url.searchParams.delete('p');
     else url.searchParams.set('p', String(bounded));
-    location.route(`${url.pathname}${url.search}${url.hash}`, replace);
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+    if (nextUrl !== currentUrl) location.route(nextUrl, replace);
     document.querySelector('#search-results')?.scrollTo({ top: 0 });
   }
 
